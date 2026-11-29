@@ -3852,6 +3852,7 @@ function loadPersisted(){
   try{wordStats=JSON.parse(lsGet('greek_word_stats')||'{}');}catch(e){wordStats={};}
   sanitizeWordStats();
   migrateToSrs();
+  srsAmnestyV1();
   loadCustomWords();
   if(progressUrl) pullProgress(); // fetch cloud copy on startup, merge in
 }
@@ -3878,6 +3879,7 @@ function num(v){const n=Number(v);return Number.isFinite(n)&&n>=0?n:0;}
 const SRS_IV=[0,1,3,7,14,30];          // дней до следующего повтора на уровне 0..5
 const SRS_LEARNED=4;
 const SRS_NEW_PER_DAY=20;
+const SRS_RETURN_PER_DAY=30;   // «вернувшиеся» старые слова (после разбора завала), в день на режим
 const SRS_PREFIXES=['r','w','a','f','i'];
 const SRS_COUNTERS={r:['seen','correct','sessions','hist'],w:['wSeen','wCorrect','wSessions','wHist'],
   a:['aSeen','aCorrect','aSessions','aHist'],f:['fSeen','fCorrect','fSessions','fHist'],i:['iSeen','iCorrect','iSessions','iHist']};
@@ -3886,10 +3888,13 @@ function srsPrefix(m){return m==='ru-gr'?'w':m==='aorist'?'a':m==='future'?'f':m
 function srsBox(key,p){const s=wordStats[key];return s?num(s[p+'Box']):0;}
 function srsDue(key,p){const s=wordStats[key];return s?num(s[p+'Due']):0;}
 function srsIsDue(key,p){return srsBox(key,p)>0&&srsDue(key,p)<=dayNum();}
+// уровни меняются только в порядке «📅 На сегодня»; «Все подряд» и др. — свободная тренировка
+function srsScheduling(){return (document.getElementById('priority-select')?.value||'srs')==='srs';}
 function srsUpdate(s,p,correct){
+  if(!srsScheduling()) return;
   const B=p+'Box',D=p+'Due',V=p+'Rev',today=dayNum();
   let b=num(s[B]);
-  if(!b){ s[p+'Intro']=today; b=correct?2:1; s[D]=today+SRS_IV[b]; }
+  if(!b){ s[p+'Intro']=today; b=correct?(s[p+'Old']?3:2):1; s[D]=today+SRS_IV[b]; }
   else if(!correct){ b=1; s[D]=today+SRS_IV[1]; }
   else if(num(s[D])<=today){ b=Math.min(5,b+1); s[D]=today+SRS_IV[b]; }
   // верно, но раньше срока — уровень и дата не меняются
@@ -3912,6 +3917,20 @@ function migrateToSrs(){
     }
   }
 }
+// разовый разбор завала (ноябрь 2026): все слова уровня 1–2 (и просроченные, и на ближайшие дни)
+// возвращаются в очередь «вернувшихся» и приходят по SRS_RETURN_PER_DAY в день
+function srsAmnestyV1(){
+  if(lsGet('greek_srs_amnesty_v1')) return;
+  const today=dayNum();
+  for(const k in wordStats){
+    const s=wordStats[k]; if(!s) continue;
+    for(const p of SRS_PREFIXES){
+      const b=num(s[p+'Box']);
+      if(b>=1&&b<=2){ s[p+'Box']=0; s[p+'Due']=0; s[p+'Old']=1; s[p+'Rev']=today; }
+    }
+  }
+  lsSet('greek_srs_amnesty_v1','1'); saveWordStats();
+}
 /* ── дубли, убранные из словаря: прогресс старой карточки переносится в оставшуюся ── */
 const KEY_MERGE=[
   ['μιλάω / μιλώ','μιλάω'],['πηγαίνω / πάω','πηγαίνω'],['Έγινε.','Έγινε!'],
@@ -3930,7 +3949,7 @@ function migrateMergedKeys(){
 function sanitizeWordStats(){
   migrateMergedKeys();
   for(const k in wordStats){const s=wordStats[k];if(!s||typeof s!=='object')continue;
-    for(const p of SRS_PREFIXES) for(const f of ['Box','Due','Rev','Intro']) if(s[p+f]!==undefined) s[p+f]=num(s[p+f]);}
+    for(const p of SRS_PREFIXES) for(const f of ['Box','Due','Rev','Intro','Old']) if(s[p+f]!==undefined) s[p+f]=num(s[p+f]);}
   for(const k in wordStats){
     const s=wordStats[k];
     if(!s||typeof s!=='object'){delete wordStats[k];continue;}
@@ -3978,7 +3997,7 @@ function mergeProgressMax(local,cloud){
       const fx=x[p+'Box']!==undefined, fy=y[p+'Box']!==undefined;
       if(!fx&&!fy) continue;
       const src=!fy?x:!fx?y:((x[p+'Rev']||0)>(y[p+'Rev']||0)||((x[p+'Rev']||0)===(y[p+'Rev']||0)&&(x[p+'Box']||0)>=(y[p+'Box']||0)))?x:y;
-      for(const f of ['Box','Due','Rev','Intro']) if(src[p+f]!==undefined) m[p+f]=src[p+f];
+      for(const f of ['Box','Due','Rev','Intro','Old']) if(src[p+f]!==undefined) m[p+f]=src[p+f];
     }
     out[key]=m;
   }
@@ -4192,6 +4211,35 @@ function clearSheetsUrl(){
 }
 
 /* ── stats panel ── */
+/* ── 📈 Повторения: что ждёт сегодня, прогноз на неделю, уровни, ответы по дням (для текущего режима) ── */
+function srsPanelHtml(){
+  const p=srsPrefix(mode), today=dayNum();
+  const keys=[...new Set(ALL_DATA.map(w=>w[0]))];
+  let dueNow=0,overdue=0,oldPool=0; const lv=[0,0,0,0,0,0], fc=[0,0,0,0,0,0,0];
+  for(const k of keys){
+    const s=wordStats[k]||{}, b=num(s[p+'Box']), d=num(s[p+'Due']);
+    if(b>0){ lv[b]++; if(d<=today){dueNow++; if(d<today) overdue++;} else if(d-today<=7) fc[d-today-1]++; }
+    else if(num(s[p+'Old'])===1) oldPool++;
+  }
+  const bar=(n,max)=>`<span style="display:inline-block;height:8px;border-radius:4px;background:var(--green-border,#8c8);width:${max?Math.round(n/max*100):0}%;min-width:${n?2:0}px"></span>`;
+  const wd=['вс','пн','вт','ср','чт','пт','сб'];
+  const fmax=Math.max(dueNow,...fc,1);
+  const fRows=[`<tr><td>сегодня</td><td style="text-align:right;padding:0 8px"><b>${dueNow}</b></td><td style="width:60%">${bar(dueNow,fmax)}</td></tr>`]
+    .concat(fc.map((n,i)=>{const dt=new Date(Date.now()+(i+1)*864e5);return `<tr><td>${wd[dt.getDay()]} ${dt.getDate()}</td><td style="text-align:right;padding:0 8px">${n}</td><td>${bar(n,fmax)}</td></tr>`;})).join('');
+  const lmax=Math.max(...lv.slice(1),1);
+  const lRows=[1,2,3,4,5].map(b=>`<tr><td>ур. ${b}${b>=4?' ✓':''}</td><td style="text-align:right;padding:0 8px">${lv[b]}</td><td>${bar(lv[b],lmax)}</td></tr>`).join('');
+  const days=[]; for(let i=6;i>=0;i--){const dt=new Date(Date.now()-i*864e5);days.push([wd[dt.getDay()]+' '+dt.getDate(),parseInt(lsGet('greek_today_'+dt.toDateString())||'0')]);}
+  const amax=Math.max(...days.map(x=>x[1]),1);
+  const aRows=days.map(([l,n])=>`<tr><td>${l}</td><td style="text-align:right;padding:0 8px">${n}</td><td>${bar(n,amax)}</td></tr>`).join('');
+  const tbl=r=>`<table style="width:100%;font-size:12px;border-collapse:collapse">${r}</table>`;
+  return `<div style="margin-bottom:1.2rem">
+    <p style="font-size:13px;font-weight:500;margin-bottom:.4rem">📈 Повторения <span style="font-weight:400;color:var(--text3)">— режим «${modeLabel(mode)}»</span></p>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:.5rem">Ждут сейчас: <b>${dueNow}</b>${overdue?` (из них просрочено ${overdue})`:''} · вернувшихся в очереди: <b>${oldPool}</b> (по ${SRS_RETURN_PER_DAY} в день)</p>
+    <p style="font-size:12px;color:var(--text3);margin:.4rem 0 .2rem">Прогноз повторений на неделю</p>${tbl(fRows)}
+    <p style="font-size:12px;color:var(--text3);margin:.6rem 0 .2rem">Слова по уровням (✓ = выучено)</p>${tbl(lRows)}
+    <p style="font-size:12px;color:var(--text3);margin:.6rem 0 .2rem">Ответов по дням (все режимы)</p>${tbl(aRows)}
+  </div>`;
+}
 function openStats(){
   const el=document.getElementById('stats-content');
   const entries=Object.entries(wordStats);
@@ -4290,6 +4338,7 @@ function openStats(){
       ${weakHtml}
     `;
   }
+  el.insertAdjacentHTML('afterbegin',srsPanelHtml());
   document.getElementById('stats-overlay').classList.add('open');
   if(tg?.BackButton){tg.BackButton.show();tg.BackButton.onClick(closeStats);}
 }
@@ -4761,11 +4810,15 @@ function applyFilter(){
     const p=srsPrefix(mode), today=dayNum();
     const due=deck.filter(w=>srsIsDue(w[0],p));
     shuffle(due); due.sort((a,b)=>srsDue(a[0],p)-srsDue(b[0],p));
-    const introToday=Object.values(wordStats).filter(s=>s&&num(s[p+'Intro'])===today).length;
+    const introd=Object.values(wordStats).filter(s=>s&&num(s[p+'Intro'])===today);
+    const isOld=w=>num((wordStats[w[0]]||{})[p+'Old'])===1;
     const fresh=deck.filter(w=>!srsBox(w[0],p)); shuffle(fresh);
-    const newLeft=Math.max(0,SRS_NEW_PER_DAY-introToday);
-    deck=[...due,...fresh.slice(0,newLeft)];
-    srsInfo=`📅 ${due.length} повторить · ${Math.min(newLeft,fresh.length)} новых`;
+    const oldPool=fresh.filter(isOld), newPool=fresh.filter(w=>!isOld(w));
+    const oldLeft=Math.max(0,SRS_RETURN_PER_DAY-introd.filter(s=>num(s[p+'Old'])===1).length);
+    const newLeft=Math.max(0,SRS_NEW_PER_DAY-introd.filter(s=>num(s[p+'Old'])!==1).length);
+    const oldTake=oldPool.slice(0,oldLeft), newTake=newPool.slice(0,newLeft);
+    deck=[...due,...oldTake,...newTake];
+    srsInfo=`📅 ${due.length} повторить`+(oldTake.length?` · ${oldTake.length} вернувш.`:'')+` · ${newTake.length} новых`;
   } else if(prio==='all'){
     shuffle(deck);
   } else {

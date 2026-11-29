@@ -170,7 +170,7 @@ code{font-family:monospace;font-size:12px;background:var(--bg2);padding:2px 6px;
     <select id="tag-filter" onchange="applyFilter()">
       <option value="all">Все разделы</option>
       <option value="words">Только слова</option>
-      <option value="предложения">Только предложения (Рус→Греч)</option>
+      <option value="предложения">📝 Предложения (отработка, без счёта)</option>
       <option value="слабые">⚠️ Слабые слова (ошибки &gt; 30%)</option>
       <option value="учу">🔄 Учу сейчас (в процессе)</option>
       <option value="выученные">✅ Выученные (5+ верных, 2+ дня)</option>
@@ -3272,9 +3272,22 @@ const SENTENCES=[
 ];
 
 /* ── data plumbing ── */
-function isSentence(w){return w.length===4&&w[3]==='s'||w[2]==='предложения';}
+function isSentence(w){return w[w.length-1]==='s'||w[2]==='предложения';}
+/* Длинная фраза = предложение для отработки (без счётчика, самооценка, свободный перевод):
+   5+ слов, или 4 слова и знак конца фразы. Короткие выражения (Περαστικά!, ρε συ) остаются карточками. */
+function phraseWords(g){g=g.replace(/\(.*?\)/g,'').replace(/\s*\/\s*.*/,'');return g.split(/[\s—–]+/).filter(x=>/\p{L}/u.test(x)).length;}
+// устойчивые фразы, которые учим как выражения (как «Περαστικά!»), а не как предложения
+const PHRASE_KEEP=new Set(['Η ώρα η καλή!','Άντε, με το καλό!','Τι να σας πω;','Έλα! Μη μου πεις!','Πάνω απ\' όλα η υγεία!',
+  'Απίστευτο κι όμως αληθινό!','Δεν έγινε και τίποτα.','Πώς από \'δώ τέτοια ώρα;','Τα ίδια, όπως τα ξέρεις.','Θα τα πάω καλά;']);
+function isLongPhrase(g){
+  g=g.trim(); if(PHRASE_KEEP.has(g)) return false;
+  if(!/^\p{Lu}/u.test(g)) return false;               // со строчной — словарная форма (βάζω τη μύτη μου παντού)
+  const n=phraseWords(g);
+  return n>=5||(n>=4&&/[.!?;;]$/.test(g)&&!/\.\.\.$|…$/.test(g));
+}
+function cardType(w){return isLongPhrase(w[0])?'s':'w';}
 function tagOf(t){for(const p of['клик1','клик2','ен19','ен18','ен17','ен16','ен15','ен11','ен12','ен13','ен14','ен1','ен2','ен3','ен4','ен6','ен7','ен8','ен9','книга_платон','книга','доп_глаголы','доп_существительные','доп_прилагательные','доп_наречия','доп_выражения','доп_вопросительные','доп_числа','доп','еда','мои_слова'])if(t.startsWith(p))return p;return t;}
-const ALL_DATA=[...ALL.map(w=>[...w,'w']),...SENTENCES.map(w=>[...w,'s'])];
+const ALL_DATA=[...ALL.map(w=>[...w,cardType(w)]),...SENTENCES.map(w=>[...w,'s'])];
 /* Aorist (past tense) forms, keyed by present-tense verb. Separate from card data
    so it doesn't disturb array indices. Fill in more verbs over time. */
 const AORIST={
@@ -3594,8 +3607,8 @@ function saveCustomWordsLS(){lsSet('greek_custom_words',JSON.stringify(customWor
 
 function rebuildAllData(){
   ALL_DATA.length=0;
-  ALL_DATA.push(...ALL.map(w=>[...w,'w']));
-  ALL_DATA.push(...customWords.map(w=>[...w,'w']));
+  ALL_DATA.push(...ALL.map(w=>[...w,cardType(w)]));
+  ALL_DATA.push(...customWords.map(w=>[...w,cardType(w)]));
   ALL_DATA.push(...SENTENCES.map(w=>[...w,'s']));
 }
 
@@ -4200,7 +4213,7 @@ function clearSheetsUrl(){
 /* ── 📈 Повторения: что ждёт сегодня, прогноз на неделю, уровни, ответы по дням (для текущего режима) ── */
 function srsPanelHtml(){
   const p=srsPrefix(mode), today=dayNum();
-  const keys=[...new Set(ALL_DATA.map(w=>w[0]))];
+  const keys=[...new Set(ALL_DATA.filter(w=>!isSentence(w)).map(w=>w[0]))];
   let dueNow=0,overdue=0,oldPool=0; const lv=[0,0,0,0,0,0], fc=[0,0,0,0,0,0,0];
   for(const k of keys){
     const s=wordStats[k]||{}, b=num(s[p+'Box']), d=num(s[p+'Due']);
@@ -4280,7 +4293,7 @@ function openStats(){
         </div>
       </div>
       <div style="font-size:12px;color:var(--text3);margin-bottom:1rem;padding:0 2px">
-        📝 Предложения (узнавание): <strong style="color:var(--text2)">${sentKnown} / ${allSents.length}</strong> — считаются отдельно
+        📝 Предложений для отработки: <strong style="color:var(--text2)">${allSents.length}</strong> — в счётчик не входят
       </div>`;
     // Show sections in a fixed order
     const sectionOrder=['алфавит','введение','ен1','ен2','ен3','ен4','ен6','ен7','ен8','ен9','ен11','ен12','ен13','ен14','ен15','ен16','ен17','ен18','ен19','клик1','клик2','доп_глаголы','доп_существительные','доп_прилагательные','доп_наречия','доп_выражения','доп_вопросительные','доп_числа','еда','мои_слова','книга_платон','предложения'];
@@ -4417,7 +4430,7 @@ function clearStats(){
 function norm(s){return s.toLowerCase().replace(/ё/g,'е').replace(/[;,!?.…:«»"“”—–]/g,'').replace(/\s+/g,' ').trim();}
 function stripArt(s){return s.replace(/^(ο\/η|ο|η|το|οι|τα)\s+/i,'').trim();}
 function normFlex(s){return norm(stripArt(s));}
-function cardMode(w){return isSentence(w)?'ru-gr':mode;}
+function cardMode(w){return isSentence(w)?(mode==='gr-ru'?'gr-ru':'ru-gr'):mode;}
 
 
 /* ── status helpers ── */
@@ -4794,6 +4807,10 @@ function applyFilter(){
   if(prio==='srs'&&mode!=='match'){
     // сначала то, что пора повторить (самое просроченное первым), потом новые — до лимита в день
     const p=srsPrefix(mode), today=dayNum();
+    const sents=deck.filter(isSentence);
+    deck=deck.filter(w=>!isSentence(w));
+    if(!deck.length&&sents.length){ deck=sents; shuffle(deck); srsInfo='📝 предложения — для отработки, без счётчика'; }
+    else {
     const due=deck.filter(w=>srsIsDue(w[0],p));
     shuffle(due); due.sort((a,b)=>srsDue(a[0],p)-srsDue(b[0],p));
     const introd=Object.values(wordStats).filter(s=>s&&num(s[p+'Intro'])===today);
@@ -4805,6 +4822,7 @@ function applyFilter(){
     const oldTake=oldPool.slice(0,oldLeft), newTake=newPool.slice(0,newLeft);
     deck=[...due,...oldTake,...newTake];
     srsInfo=`📅 ${due.length} повторить`+(oldTake.length?` · ${oldTake.length} вернувш.`:'')+` · ${newTake.length} новых`;
+    }
   } else if(prio==='all'){
     shuffle(deck);
   } else {
@@ -5037,8 +5055,8 @@ function revealSentence(w){
   input.disabled=true;
   document.getElementById('feedback').innerHTML=`
     <div class="feedback bad" style="border-color:var(--border2);background:var(--bg2);color:var(--text)">
-      <span style="font-size:12px;color:var(--text3)">Правильный вариант:</span>
-      <span class="correct-ans" style="color:var(--text)">${w[0]}</span>
+      <span style="font-size:12px;color:var(--text3)">${cardMode(w)==='gr-ru'?'Перевод (смысл важнее слов):':'Правильный вариант:'}</span>
+      <span class="correct-ans" style="color:var(--text)">${cardMode(w)==='gr-ru'?w[1]:w[0]}</span>
     </div>
     <div style="display:flex;gap:8px;margin-top:10px">
       <button onclick="selfRate(true)" style="flex:1;padding:9px;border:0.5px solid var(--green-border);border-radius:var(--r);background:var(--green-bg);color:var(--green);cursor:pointer;font-size:14px">✓ Верно</button>
@@ -5047,7 +5065,7 @@ function revealSentence(w){
   document.getElementById('check-btn').style.display='none';
 }
 function selfRate(ok){
-  recordResult(deck[idx],ok);
+  recordResult(deck[idx],ok,false);   // предложения — только отработка: без счётчиков и уровней
   nextCard();
 }
 
@@ -5095,7 +5113,7 @@ function renderCard(){
   if(isAorist||isFuture){ curAoristPerson=Math.floor(Math.random()*6); }
   if(isImper){ curImpForm=Math.floor(Math.random()*4); }
   const q=(isAorist||isFuture||isImper||isPolys)?w[0]:(cm==='gr-ru'?w[0]:w[1]);
-  const placeholder=isPolys?'πολύς / πολλή / πολύ / πολλοί…':isSent?'Напиши по-гречески...':isImper?`Повелительное: «${IMP_LABELS[curImpForm]}»...`:isFuture?`Напиши будущее: «${AOR_PERSON_LABELS[curAoristPerson]}»...`:isAorist?`Напиши аорист: «${AOR_PERSON_LABELS[curAoristPerson]}»...`:cm==='gr-ru'?'Введи перевод по-русски...':'Напиши по-гречески...';
+  const placeholder=isPolys?'πολύς / πολλή / πολύ / πολλοί…':isSent?(cm==='gr-ru'?'Переведи своими словами…':'Напиши по-гречески…'):isImper?`Повелительное: «${IMP_LABELS[curImpForm]}»...`:isFuture?`Напиши будущее: «${AOR_PERSON_LABELS[curAoristPerson]}»...`:isAorist?`Напиши аорист: «${AOR_PERSON_LABELS[curAoristPerson]}»...`:cm==='gr-ru'?'Введи перевод по-русски...':'Напиши по-гречески...';
   const hint=isPolys?`→ вставь форму <strong>πολύς</strong> · <span style="color:var(--text3)">${w[3]}</span>`:isImper?`→ повелительное, «<strong>${IMP_LABELS[curImpForm]}</strong>» · <span style="color:var(--text3)">${w[1]}</span>`:isFuture?`→ будущее с «θα», лицо «<strong>${AOR_PERSON_LABELS[curAoristPerson]}</strong>» · <span style="color:var(--text3)">${w[1]}</span>`:isAorist?`→ аорист, лицо «<strong>${AOR_PERSON_LABELS[curAoristPerson]}</strong>» · <span style="color:var(--text3)">${w[1]}</span>`:cm==='gr-ru'?'→ русский':'→ греческий';
   const tagLabel=isPolys?'πολύς · πολλή · πολύ':isSent?'предложение':tagOf(w[2]).replace(/ен(\d)/,'ενότητα $1').replace('алфавит','Αλφάβητο').replace('введение','Εισαγωγή');
   const mc=modeCounters(w[0],cm);

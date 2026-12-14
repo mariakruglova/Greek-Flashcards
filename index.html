@@ -3926,7 +3926,11 @@ function dayNum(){const d=new Date();return Math.floor((d.getTime()-d.getTimezon
 function srsPrefix(m){return m==='ru-gr'?'w':m==='aorist'?'a':m==='future'?'f':m==='imper'?'i':'r';}
 function srsBox(key,p){const s=wordStats[key];return s?num(s[p+'Box']):0;}
 function srsDue(key,p){const s=wordStats[key];return s?num(s[p+'Due']):0;}
-function srsIsDue(key,p){return srsBox(key,p)>0&&srsDue(key,p)<=dayNum();}
+// выученные (ур. 4–5) пока не приходят на повторение; включить обратно — true
+// (при включении раздать накопившиеся порциями, а не все в один день)
+const SRS_REVIEW_LEARNED=false;
+function srsResting(b){return !SRS_REVIEW_LEARNED&&b>=SRS_LEARNED;}
+function srsIsDue(key,p){const b=srsBox(key,p);return b>0&&!srsResting(b)&&srsDue(key,p)<=dayNum();}
 // уровни меняются только в порядке «📅 На сегодня»; «Все подряд» и др. — свободная тренировка
 function srsScheduling(){return (document.getElementById('priority-select')?.value||'srs')==='srs';}
 function srsUpdate(s,p,correct){
@@ -4257,7 +4261,7 @@ function srsPanelHtml(){
   let dueNow=0,overdue=0,oldPool=0; const lv=[0,0,0,0,0,0], fc=[0,0,0,0,0,0,0];
   for(const k of keys){
     const s=wordStats[k]||{}, b=num(s[p+'Box']), d=num(s[p+'Due']);
-    if(b>0){ lv[b]++; if(d<=today){dueNow++; if(d<today) overdue++;} else if(d-today<=7) fc[d-today-1]++; }
+    if(b>0){ lv[b]++; if(srsResting(b)){} else if(d<=today){dueNow++; if(d<today) overdue++;} else if(d-today<=7) fc[d-today-1]++; }
     else if(num(s[p+'Old'])===1) oldPool++;
   }
   const bar=(n,max)=>`<span style="display:inline-block;height:8px;border-radius:4px;background:var(--green-border,#8c8);width:${max?Math.round(n/max*100):0}%;min-width:${n?2:0}px"></span>`;
@@ -5165,7 +5169,7 @@ function renderCard(){
   const status=modeStatus(w[0],cm);
   const statusBadge=isSent?'':
     status==='learned'?'<span class="status-badge status-learned">✓ выучено</span>':
-    status==='learning'?`<span class="status-badge status-learning" title="уровень повторения">ур. ${srsBox(w[0],srsPrefix(cm))}/5</span>`:
+    status==='learning'?'':
     '<span class="status-badge status-new">новое</span>';
   const histBadge=mc.seen>0?`<span style="font-size:11px;color:var(--text3);margin-left:4px">(${Math.round(mc.correct/mc.seen*100)}%)</span>`:'';
   const inputEl=isSent?

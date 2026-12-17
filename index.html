@@ -3988,6 +3988,9 @@ function num(v){const n=Number(v);return Number.isFinite(n)&&n>=0?n:0;}
 const SRS_IV=[0,1,3,7,14,30];          // дней до следующего повтора на уровне 0..5
 const SRS_LEARNED=4;
 const SRS_NEW_PER_DAY=20;
+// новые слова на паузе до этой даты (включительно до 31 декабря) — разгрузка перед Новым годом
+const SRS_NEW_PAUSE_UNTIL=new Date(2027,0,1);
+function srsNewPaused(){return Date.now()<SRS_NEW_PAUSE_UNTIL.getTime();}
 const SRS_RETURN_PER_DAY=30;
 // дневной потолок карточек на режим: новые и вернувшиеся добавляются, только если после повторений осталось место
 function srsCap(){const v=parseInt(lsGet('greek_srs_cap')||'150',10);return isNaN(v)?150:v;}
@@ -5022,14 +5025,14 @@ function applyFilter(){
     const fresh=deck.filter(w=>!srsBox(w[0],p)); shuffle(fresh);
     const oldPool=fresh.filter(isOld), newPool=fresh.filter(w=>!isOld(w));
     const oldLeft=Math.max(0,SRS_RETURN_PER_DAY-introd.filter(s=>num(s[p+'Old'])===1).length);
-    const newLeft=Math.max(0,SRS_NEW_PER_DAY-introd.filter(s=>num(s[p+'Old'])!==1).length);
+    const newLeft=srsNewPaused()?0:Math.max(0,SRS_NEW_PER_DAY-introd.filter(s=>num(s[p+'Old'])!==1).length);
     const cap=srsCap(), doneToday=Object.values(wordStats).filter(s=>s&&num(s[p+'Rev'])===today).length;
     const room=cap>0?Math.max(0,cap-doneToday-due.length):Infinity;
     const oldTake=oldPool.slice(0,Math.min(oldLeft,room));
     const newTake=newPool.slice(0,Math.min(newLeft,room-oldTake.length));
     const capped=cap>0&&room<oldLeft+newLeft&&(oldPool.length>oldTake.length||newPool.length>newTake.length);
     deck=[...due,...oldTake,...newTake];
-    srsInfo=`📅 ${due.length} повторить`+(oldTake.length?` · ${oldTake.length} вернувш.`:'')+` · ${newTake.length} новых`+(capped?` (потолок ${cap})`:'');
+    srsInfo=`📅 ${due.length} повторить`+(oldTake.length?` · ${oldTake.length} вернувш.`:'')+(srsNewPaused()?' · новые на паузе до 1 января':` · ${newTake.length} новых`)+(capped?` (потолок ${cap})`:'');
     }
   } else if(prio==='all'){
     shuffle(deck);

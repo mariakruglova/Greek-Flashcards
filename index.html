@@ -4361,12 +4361,10 @@ function clearSheetsUrl(){
 /* ── 📈 Повторения: что ждёт сегодня, прогноз на неделю, уровни, ответы по дням (для текущего режима) ── */
 function dynamicsHtml(){
   const L=dayLogGet(), today=dayNum(), P=['r','w','a','f','i'];
-  const intro={}, stuck={}, est={};
-  const HF={r:'hist',w:'wHist',a:'aHist',f:'fHist',i:'iHist'};
+  const intro={}, stuck={};
   for(const k in wordStats){const s=wordStats[k]; if(!s) continue;
-    for(const p of ['r','w']){const d=num(s[p+'Intro']); if(d){ intro[d]=(intro[d]||0)+1; if(num(s[p+'Box'])>=3) stuck[d]=(stuck[d]||0)+1; }}
-    // оценка для дней без журнала: последний ответ по слову датирован днём rRev/wRev/…
-    for(const p of P){const d=num(s[p+'Rev']), h=s[HF[p]]; if(d&&h&&typeof h==='string'){const e=est[d]||(est[d]=[0,0]); e[0]++; if(h[h.length-1]==='1') e[1]++;}}
+    // только по-настоящему новые слова: «вернувшиеся» (Old) сразу встают на уровень 3 и завысили бы картину
+    for(const p of ['r','w']){const d=num(s[p+'Intro']); if(d&&num(s[p+'Old'])!==1){ intro[d]=(intro[d]||0)+1; if(num(s[p+'Box'])>=3) stuck[d]=(stuck[d]||0)+1; }}
   }
   const pct=(a,b)=>b?Math.round(a/b*100)+'%':'—';
   const wd=['вс','пн','вт','ср','чт','пт','сб'];
@@ -4378,8 +4376,7 @@ function dynamicsHtml(){
     const cnt=parseInt(lsGet('greek_today_'+dt.toDateString())||'0');
     const n=sum(d,'n'),ok=sum(d,'ok'),rn=sum(d,'rn'),rok=sum(d,'rok');
     const g=i<7?agg.a:agg.b; g[0]+=n; g[1]+=ok; g[2]+=rn; g[3]+=rok;
-    const e=est[day], verno=n?pct(ok,n):(e&&e[0]>=5?`<span style="color:var(--text3)">≈${pct(e[1],e[0])}</span>`:'—');
-    if(!n&&e&&e[0]>=5){ const g2=i<7?agg.ea:agg.eb; g2[0]+=e[0]; g2[1]+=e[1]; }
+    const verno=pct(ok,n);
     const st=intro[day]?`${pct(stuck[day]||0,intro[day])}`:'—';
     rows.push(`<tr><td>${wd[dt.getDay()]} ${dt.getDate()}</td><td style="text-align:right;padding-left:6px">${Math.max(cnt,n)}</td><td style="text-align:right;padding-left:6px">${verno}</td><td style="text-align:right;padding-left:6px">${pct(rok,rn)}</td><td style="text-align:right;padding-left:6px">${intro[day]||0}</td><td style="text-align:right;padding-left:6px">${st}</td></tr>`);
   }
@@ -4392,8 +4389,8 @@ function dynamicsHtml(){
     <table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left;font-weight:400;color:var(--text3)">день</th><th ${th}>ответов</th><th ${th}>верно</th><th ${th}>вспомнила*</th><th ${th}>новых</th><th ${th}>закрепилось**</th></tr>${rows.join('')}</table>
     <p style="font-size:12px;color:var(--text2);margin-top:.4rem">☁️ Облачная копия: ${!progressUrl?'<b style="color:#ef4444">не подключена</b> — вставь адрес в ⚙️ «URL синка прогресса»':(()=>{const t0=+(lsGet('greek_last_push')||0);return t0?'последний раз сохранена '+new Date(t0).toLocaleString('ru-RU',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'<b style="color:#eab308">ещё ни разу не сохранилась</b> с этого устройства';})()}</p>
     <p style="font-size:11px;color:var(--text3);margin-top:.3rem">* доля верных среди слов, которым пришёл срок повторения в «📅 На сегодня» — главный показатель, что слова запоминаются. «Новых» — слов, впервые попавших в повторения (Греч→Рус и Рус→Греч).<br>
-    ≈ — оценка для дней до 17 декабря: доля верных среди последних ответов по словам, на которые ты в этот день отвечала последний раз. Неточная: ошибки чаще уже переотвечены позже, поэтому за старые дни цифра скорее завышена.<br>
-    ** из слов, начатых в этот день, сколько сейчас на уровне 3 и выше. У недавних дней ниже просто потому, что слова ещё не успели подняться.</p>
+    «Верно» и «вспомнила» записываются с 17 декабря. «Новых» — без вернувшихся старых слов.<br>
+    ** из новых слов, начатых в этот день, сколько сейчас на уровне 3 и выше (вспомнила хотя бы через 3 дня). У недавних дней ниже просто потому, что слова ещё не успели подняться.</p>
   </div>`;
 }
 function srsPanelHtml(){

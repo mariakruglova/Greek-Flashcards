@@ -4361,28 +4361,39 @@ function clearSheetsUrl(){
 /* ── 📈 Повторения: что ждёт сегодня, прогноз на неделю, уровни, ответы по дням (для текущего режима) ── */
 function dynamicsHtml(){
   const L=dayLogGet(), today=dayNum(), P=['r','w','a','f','i'];
-  const intro={}; for(const k in wordStats){const s=wordStats[k]; if(!s) continue; for(const p of ['r','w']){const d=num(s[p+'Intro']); if(d) intro[d]=(intro[d]||0)+1;}}
+  const intro={}, stuck={}, est={};
+  const HF={r:'hist',w:'wHist',a:'aHist',f:'fHist',i:'iHist'};
+  for(const k in wordStats){const s=wordStats[k]; if(!s) continue;
+    for(const p of ['r','w']){const d=num(s[p+'Intro']); if(d){ intro[d]=(intro[d]||0)+1; if(num(s[p+'Box'])>=3) stuck[d]=(stuck[d]||0)+1; }}
+    // оценка для дней без журнала: последний ответ по слову датирован днём rRev/wRev/…
+    for(const p of P){const d=num(s[p+'Rev']), h=s[HF[p]]; if(d&&h&&typeof h==='string'){const e=est[d]||(est[d]=[0,0]); e[0]++; if(h[h.length-1]==='1') e[1]++;}}
+  }
   const pct=(a,b)=>b?Math.round(a/b*100)+'%':'—';
   const wd=['вс','пн','вт','ср','чт','пт','сб'];
   const sum=(d,f)=>P.reduce((x,p)=>x+((d||{})[p+f]||0),0);
-  const agg={a:[0,0,0,0],b:[0,0,0,0]};
+  const agg={a:[0,0,0,0],b:[0,0,0,0],ea:[0,0],eb:[0,0]};
   const rows=[];
   for(let i=13;i>=0;i--){
     const day=today-i, d=L[day], dt=new Date(Date.now()-i*864e5);
     const cnt=parseInt(lsGet('greek_today_'+dt.toDateString())||'0');
     const n=sum(d,'n'),ok=sum(d,'ok'),rn=sum(d,'rn'),rok=sum(d,'rok');
     const g=i<7?agg.a:agg.b; g[0]+=n; g[1]+=ok; g[2]+=rn; g[3]+=rok;
-    rows.push(`<tr><td>${wd[dt.getDay()]} ${dt.getDate()}</td><td style="text-align:right">${Math.max(cnt,n)}</td><td style="text-align:right">${pct(ok,n)}</td><td style="text-align:right">${pct(rok,rn)}</td><td style="text-align:right">${intro[day]||0}</td></tr>`);
+    const e=est[day], verno=n?pct(ok,n):(e&&e[0]>=5?`<span style="color:var(--text3)">≈${pct(e[1],e[0])}</span>`:'—');
+    if(!n&&e&&e[0]>=5){ const g2=i<7?agg.ea:agg.eb; g2[0]+=e[0]; g2[1]+=e[1]; }
+    const st=intro[day]?`${pct(stuck[day]||0,intro[day])}`:'—';
+    rows.push(`<tr><td>${wd[dt.getDay()]} ${dt.getDate()}</td><td style="text-align:right;padding-left:6px">${Math.max(cnt,n)}</td><td style="text-align:right;padding-left:6px">${verno}</td><td style="text-align:right;padding-left:6px">${pct(rok,rn)}</td><td style="text-align:right;padding-left:6px">${intro[day]||0}</td><td style="text-align:right;padding-left:6px">${st}</td></tr>`);
   }
   const cmp=(x,y)=>x==='—'||y==='—'?'':` (${y} → <b>${x}</b>)`;
   const sumLine=agg.a[0]?`<p style="font-size:12px;color:var(--text2);margin:.3rem 0 .4rem">За 7 дней: верно <b>${pct(agg.a[1],agg.a[0])}</b>${cmp(pct(agg.a[1],agg.a[0]),pct(agg.b[1],agg.b[0]))} · вспомнила на повторениях <b>${pct(agg.a[3],agg.a[2])}</b>${cmp(pct(agg.a[3],agg.a[2]),pct(agg.b[3],agg.b[2]))}</p>`:
     `<p style="font-size:12px;color:var(--text3);margin:.3rem 0 .4rem">Точность по дням записывается с 17 декабря — первые цифры появятся после ответов.</p>`;
-  const th='style="text-align:right;font-weight:400;color:var(--text3)"';
+  const th='style="text-align:right;font-weight:400;color:var(--text3);padding-left:6px"';
   return `<div style="margin-bottom:1.2rem">
     <p style="font-size:13px;font-weight:500;margin-bottom:.2rem">📊 Динамика <span style="font-weight:400;color:var(--text3)">— 14 дней, все режимы</span></p>${sumLine}
-    <table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left;font-weight:400;color:var(--text3)">день</th><th ${th}>ответов</th><th ${th}>верно</th><th ${th}>вспомнила*</th><th ${th}>новых</th></tr>${rows.join('')}</table>
+    <table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left;font-weight:400;color:var(--text3)">день</th><th ${th}>ответов</th><th ${th}>верно</th><th ${th}>вспомнила*</th><th ${th}>новых</th><th ${th}>закрепилось**</th></tr>${rows.join('')}</table>
     <p style="font-size:12px;color:var(--text2);margin-top:.4rem">☁️ Облачная копия: ${!progressUrl?'<b style="color:#ef4444">не подключена</b> — вставь адрес в ⚙️ «URL синка прогресса»':(()=>{const t0=+(lsGet('greek_last_push')||0);return t0?'последний раз сохранена '+new Date(t0).toLocaleString('ru-RU',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'<b style="color:#eab308">ещё ни разу не сохранилась</b> с этого устройства';})()}</p>
-    <p style="font-size:11px;color:var(--text3);margin-top:.3rem">* доля верных среди слов, которым пришёл срок повторения в «📅 На сегодня» — главный показатель, что слова запоминаются. «Новых» — слов, впервые попавших в повторения (Греч→Рус и Рус→Греч).</p>
+    <p style="font-size:11px;color:var(--text3);margin-top:.3rem">* доля верных среди слов, которым пришёл срок повторения в «📅 На сегодня» — главный показатель, что слова запоминаются. «Новых» — слов, впервые попавших в повторения (Греч→Рус и Рус→Греч).<br>
+    ≈ — оценка для дней до 17 декабря: доля верных среди последних ответов по словам, на которые ты в этот день отвечала последний раз. Неточная: ошибки чаще уже переотвечены позже, поэтому за старые дни цифра скорее завышена.<br>
+    ** из слов, начатых в этот день, сколько сейчас на уровне 3 и выше. У недавних дней ниже просто потому, что слова ещё не успели подняться.</p>
   </div>`;
 }
 function srsPanelHtml(){

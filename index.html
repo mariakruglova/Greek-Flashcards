@@ -4007,14 +4007,32 @@ function srsIsDue(key,p){const b=srsBox(key,p);return b>0&&!srsResting(b)&&srsDu
 // уровни меняются только в порядке «📅 На сегодня»; «Все подряд» и др. — свободная тренировка
 function srsScheduling(){return (document.getElementById('priority-select')?.value||'srs')==='srs';}
 function srsUpdate(s,p,correct){
-  if(!srsScheduling()) return;
-  const B=p+'Box',D=p+'Due',V=p+'Rev',today=dayNum();
-  let b=num(s[B]);
-  if(!b){ s[p+'Intro']=today; b=correct?(s[p+'Old']?3:2):1; s[D]=today+SRS_IV[b]; }
-  else if(!correct){ b=Math.max(1,b-1); s[D]=today+SRS_IV[b]; }   // ошибка — на один уровень вниз, а не до 1
-  else if(num(s[D])<=today){ b=Math.min(5,b+1); s[D]=today+SRS_IV[b]; }
-  // верно, но раньше срока — уровень и дата не меняются
-  s[B]=b; s[V]=today;
+  const sched=srsScheduling(), today=dayNum(), b0=num(s[p+'Box']), wasDue=b0>0&&num(s[p+'Due'])<=today;
+  if(sched){
+    const B=p+'Box',D=p+'Due',V=p+'Rev';
+    let b=b0;
+    if(!b){ s[p+'Intro']=today; b=correct?(s[p+'Old']?3:2):1; s[D]=today+SRS_IV[b]; }
+    else if(!correct){ b=Math.max(1,b-1); s[D]=today+SRS_IV[b]; }   // ошибка — на один уровень вниз, а не до 1
+    else if(num(s[D])<=today){ b=Math.min(5,b+1); s[D]=today+SRS_IV[b]; }
+    // верно, но раньше срока — уровень и дата не меняются
+    s[B]=b; s[V]=today;
+  }
+  const b1=num(s[p+'Box']);
+  logAnswer(p,correct,sched&&wasDue,b0>0&&b1>b0,b1<b0);
+}
+/* ── 📊 Динамика: дневной журнал ответов по режимам (r,w,a,f,i):
+   n/ok — все ответы и верные; rn/rok — повторения, которым пришёл срок, и сколько вспомнила;
+   up/dn — сколько слов поднялось/опустилось по уровню. Ключ — номер дня (dayNum). */
+function dayLogGet(){try{const L=JSON.parse(lsGet('greek_daylog')||'{}');return L&&typeof L==='object'?L:{};}catch(e){return {};}}
+let answersSincePush=0;
+function logAnswer(p,correct,review,up,down){
+  const L=dayLogGet(), d=L[dayNum()]||(L[dayNum()]={});
+  const inc=f=>{d[p+f]=(d[p+f]||0)+1;};
+  inc('n'); if(correct) inc('ok');
+  if(review){ inc('rn'); if(correct) inc('rok'); }
+  if(up) inc('up'); if(down) inc('dn');
+  lsSet('greek_daylog',JSON.stringify(L));
+  if(++answersSincePush>=100){ answersSincePush=0; pushProgress(); }
 }
 function keySpread(k,n){let h=0;for(const c of k)h=(h*31+c.charCodeAt(0))|0;return Math.abs(h)%n;}
 // перенос старого прогресса: у кого уже есть ответы, но ещё нет уровня
@@ -4125,6 +4143,10 @@ function pullProgress(){
     .then(r=>r.json())
     .then(cloud=>{
       if(cloud&&typeof cloud==='object'){
+        const cl=cloud['__daylog']; delete cloud['__daylog'];
+        if(cl&&typeof cl==='object'){ const L=dayLogGet();
+          for(const k in cl){ const i=k.indexOf('_'), day=k.slice(0,i), f=k.slice(i+1); const d=L[day]||(L[day]={}); d[f]=Math.max(d[f]||0,+cl[k]||0); }
+          lsSet('greek_daylog',JSON.stringify(L)); }
         wordStats=mergeProgressMax(wordStats,cloud);
         sanitizeWordStats();
         migrateToSrs();
@@ -4134,8 +4156,14 @@ function pullProgress(){
     })
     .catch(()=>{}); // offline: keep local, will sync later
 }
+let pushBusy=false;
 function pushProgress(){
-  if(!progressUrl) return Promise.resolve();
+  if(!progressUrl||pushBusy) return Promise.resolve();
+  pushBusy=true; answersSincePush=0;
+  return pushProgressRun().finally(()=>{pushBusy=false;});
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'&&answersSincePush>=10) pushProgress(); });
+function pushProgressRun(){
   // POST doesn't reach Apps Script here (confirmed). Send via GET param instead.
   // Only words with progress; chunk by URL size so each request fits (~6000 chars).
   const touched={};
@@ -4143,6 +4171,9 @@ function pushProgress(){
     const s=wordStats[k];
     if(s&&(s.seen||s.wSeen||s.aSeen||s.fSeen||s.iSeen)) touched[k]=s;
   }
+  const L=dayLogGet(), flat={};
+  for(const day in L) for(const f in L[day]) flat[day+'_'+f]=L[day][f];
+  if(Object.keys(flat).length) touched['__daylog']=flat;
   const keys=Object.keys(touched);
   if(!keys.length) return Promise.resolve();
   const sep=progressUrl.indexOf('?')<0?'?':'&';
@@ -4158,7 +4189,7 @@ function pushProgress(){
   // send chunks sequentially (merge is additive server-side)
   return chunks.reduce((p,chunk)=>p.then(()=>{
     const u=progressUrl+sep+'data='+encodeURIComponent(JSON.stringify(chunk));
-    return fetch(u,{method:'GET'}).then(r=>r.text()).catch(()=>{});
+    return fetch(u,{method:'GET'}).then(r=>r.text()).then(x=>{ if(/"ok":\s*true/.test(x||'')) lsSet('greek_last_push',String(Date.now())); }).catch(()=>{});
   }),Promise.resolve());
 }
 /* ── manual sync diagnostic: shows exactly what's set and tries a live push+pull ── */
@@ -4328,6 +4359,32 @@ function clearSheetsUrl(){
 
 /* ── stats panel ── */
 /* ── 📈 Повторения: что ждёт сегодня, прогноз на неделю, уровни, ответы по дням (для текущего режима) ── */
+function dynamicsHtml(){
+  const L=dayLogGet(), today=dayNum(), P=['r','w','a','f','i'];
+  const intro={}; for(const k in wordStats){const s=wordStats[k]; if(!s) continue; for(const p of ['r','w']){const d=num(s[p+'Intro']); if(d) intro[d]=(intro[d]||0)+1;}}
+  const pct=(a,b)=>b?Math.round(a/b*100)+'%':'—';
+  const wd=['вс','пн','вт','ср','чт','пт','сб'];
+  const sum=(d,f)=>P.reduce((x,p)=>x+((d||{})[p+f]||0),0);
+  const agg={a:[0,0,0,0],b:[0,0,0,0]};
+  const rows=[];
+  for(let i=13;i>=0;i--){
+    const day=today-i, d=L[day], dt=new Date(Date.now()-i*864e5);
+    const cnt=parseInt(lsGet('greek_today_'+dt.toDateString())||'0');
+    const n=sum(d,'n'),ok=sum(d,'ok'),rn=sum(d,'rn'),rok=sum(d,'rok');
+    const g=i<7?agg.a:agg.b; g[0]+=n; g[1]+=ok; g[2]+=rn; g[3]+=rok;
+    rows.push(`<tr><td>${wd[dt.getDay()]} ${dt.getDate()}</td><td style="text-align:right">${Math.max(cnt,n)}</td><td style="text-align:right">${pct(ok,n)}</td><td style="text-align:right">${pct(rok,rn)}</td><td style="text-align:right">${intro[day]||0}</td></tr>`);
+  }
+  const cmp=(x,y)=>x==='—'||y==='—'?'':` (${y} → <b>${x}</b>)`;
+  const sumLine=agg.a[0]?`<p style="font-size:12px;color:var(--text2);margin:.3rem 0 .4rem">За 7 дней: верно <b>${pct(agg.a[1],agg.a[0])}</b>${cmp(pct(agg.a[1],agg.a[0]),pct(agg.b[1],agg.b[0]))} · вспомнила на повторениях <b>${pct(agg.a[3],agg.a[2])}</b>${cmp(pct(agg.a[3],agg.a[2]),pct(agg.b[3],agg.b[2]))}</p>`:
+    `<p style="font-size:12px;color:var(--text3);margin:.3rem 0 .4rem">Точность по дням записывается с 17 декабря — первые цифры появятся после ответов.</p>`;
+  const th='style="text-align:right;font-weight:400;color:var(--text3)"';
+  return `<div style="margin-bottom:1.2rem">
+    <p style="font-size:13px;font-weight:500;margin-bottom:.2rem">📊 Динамика <span style="font-weight:400;color:var(--text3)">— 14 дней, все режимы</span></p>${sumLine}
+    <table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left;font-weight:400;color:var(--text3)">день</th><th ${th}>ответов</th><th ${th}>верно</th><th ${th}>вспомнила*</th><th ${th}>новых</th></tr>${rows.join('')}</table>
+    <p style="font-size:12px;color:var(--text2);margin-top:.4rem">☁️ Облачная копия: ${!progressUrl?'<b style="color:#ef4444">не подключена</b> — вставь адрес в ⚙️ «URL синка прогресса»':(()=>{const t0=+(lsGet('greek_last_push')||0);return t0?'последний раз сохранена '+new Date(t0).toLocaleString('ru-RU',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'<b style="color:#eab308">ещё ни разу не сохранилась</b> с этого устройства';})()}</p>
+    <p style="font-size:11px;color:var(--text3);margin-top:.3rem">* доля верных среди слов, которым пришёл срок повторения в «📅 На сегодня» — главный показатель, что слова запоминаются. «Новых» — слов, впервые попавших в повторения (Греч→Рус и Рус→Греч).</p>
+  </div>`;
+}
 function srsPanelHtml(){
   const p=srsPrefix(mode), today=dayNum();
   const keys=[...new Set(ALL_DATA.filter(w=>!isSentence(w)).map(w=>w[0]))];
@@ -4455,7 +4512,7 @@ function openStats(){
       ${weakHtml}
     `;
   }
-  el.insertAdjacentHTML('afterbegin',srsPanelHtml());
+  el.insertAdjacentHTML('afterbegin',dynamicsHtml()+srsPanelHtml());
   document.getElementById('stats-overlay').classList.add('open');
   if(tg?.BackButton){tg.BackButton.show();tg.BackButton.onClick(closeStats);}
 }

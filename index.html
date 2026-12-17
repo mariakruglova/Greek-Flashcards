@@ -4156,7 +4156,8 @@ function pullProgress(){
     })
     .catch(()=>{}); // offline: keep local, will sync later
 }
-let pushBusy=false;
+let pushBusy=false, pushState={done:0,total:0}, onPushStep=null;
+function hashStr(s){let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h;}
 function pushProgress(){
   if(!progressUrl||pushBusy) return Promise.resolve();
   pushBusy=true; answersSincePush=0;
@@ -4166,16 +4167,21 @@ document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==
 function pushProgressRun(){
   // POST doesn't reach Apps Script here (confirmed). Send via GET param instead.
   // Only words with progress; chunk by URL size so each request fits (~6000 chars).
-  const touched={};
+  // Отправляем только изменившееся с прошлой удачной отправки (подпись слова в greek_pushed_sig):
+  // так обычная отправка — десятки слов, а прерванная большая продолжается с места обрыва.
+  let sig={}; try{sig=JSON.parse(lsGet('greek_pushed_sig')||'{}')||{};}catch(e){sig={};}
+  const touched={}, sigNow={};
   for(const k in wordStats){
     const s=wordStats[k];
-    if(s&&(s.seen||s.wSeen||s.aSeen||s.fSeen||s.iSeen)) touched[k]=s;
+    if(!(s&&(s.seen||s.wSeen||s.aSeen||s.fSeen||s.iSeen))) continue;
+    const h=hashStr(JSON.stringify(s)); if(sig[k]!==h){ touched[k]=s; sigNow[k]=h; }
   }
   const L=dayLogGet(), flat={};
   for(const day in L) for(const f in L[day]) flat[day+'_'+f]=L[day][f];
-  if(Object.keys(flat).length) touched['__daylog']=flat;
+  if(Object.keys(flat).length){ const h=hashStr(JSON.stringify(flat)); if(sig['__daylog']!==h){ touched['__daylog']=flat; sigNow['__daylog']=h; } }
   const keys=Object.keys(touched);
-  if(!keys.length) return Promise.resolve();
+  pushState={done:0,total:0};
+  if(!keys.length){ lsSet('greek_last_push',String(Date.now())); return Promise.resolve(); }
   const sep=progressUrl.indexOf('?')<0?'?':'&';
   // build chunks that stay under limit
   const chunks=[]; let cur={}, curLen=0;
@@ -4186,10 +4192,19 @@ function pushProgressRun(){
     cur[k]=touched[k]; curLen+=pieceLen;
   }
   if(Object.keys(cur).length) chunks.push(cur);
-  // send chunks sequentially (merge is additive server-side)
+  // send chunks sequentially (merge is additive server-side); помечаем отправленное после каждой удачной порции
+  pushState={done:0,total:chunks.length};
   return chunks.reduce((p,chunk)=>p.then(()=>{
     const u=progressUrl+sep+'data='+encodeURIComponent(JSON.stringify(chunk));
-    return fetch(u,{method:'GET'}).then(r=>r.text()).then(x=>{ if(/"ok":\s*true/.test(x||'')) lsSet('greek_last_push',String(Date.now())); }).catch(()=>{});
+    return fetch(u,{method:'GET'}).then(r=>r.text()).then(x=>{
+      if(/"ok":\s*true/.test(x||'')){
+        lsSet('greek_last_push',String(Date.now()));
+        let sg={}; try{sg=JSON.parse(lsGet('greek_pushed_sig')||'{}')||{};}catch(e){}
+        for(const k in chunk) sg[k]=sigNow[k];
+        lsSet('greek_pushed_sig',JSON.stringify(sg));
+      }
+      pushState.done++; if(typeof onPushStep==='function') onPushStep();
+    }).catch(()=>{ pushState.done++; if(typeof onPushStep==='function') onPushStep(); });
   }),Promise.resolve());
 }
 /* ── manual sync diagnostic: shows exactly what's set and tries a live push+pull ── */
@@ -4206,7 +4221,8 @@ function diagnoseSync(){
   }
   report+='\nОтправляю прогресс и читаю облако…';
   out.textContent=report;
-  pushProgress().then(()=>{
+  onPushStep=()=>{ out.textContent=report+'\nОтправлено порций: '+pushState.done+' из '+pushState.total+' (не закрывай окно)'; };
+  pushProgress().then(()=>{ onPushStep=null;
     // small delay so the sheet write settles, then read back
     setTimeout(()=>{
       fetch(progressUrl,{method:'GET'})
@@ -4328,6 +4344,7 @@ function saveSheetsUrl(){
   // progress URL first & guarded — this is the important one
   const pin=document.getElementById('progress-url-input');
   const pval=(pin&&pin.value||'').trim();
+  if(pval!==(lsGet('greek_progress_url')||'')) lsSet('greek_pushed_sig','{}'); // новый адрес — отправить всё заново
   progressUrl=pval;
   lsSet('greek_progress_url',pval);
   // log sync URL (optional)

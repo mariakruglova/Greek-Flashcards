@@ -4004,7 +4004,9 @@ function srsBox(key,p){const s=wordStats[key];return s?num(s[p+'Box']):0;}
 function srsDue(key,p){const s=wordStats[key];return s?num(s[p+'Due']):0;}
 // выученные (ур. 4–5) пока не приходят на повторение; включить обратно — true
 // (при включении раздать накопившиеся порциями, а не все в один день)
-const SRS_REVIEW_LEARNED=false;
+const SRS_REVIEW_LEARNED=true;
+// выученные (ур. 4–5), которым пришёл срок, приходят не больше стольких в день на режим — накопившиеся раздаются порциями
+const SRS_LEARNED_PER_DAY=20;
 function srsResting(b){return !SRS_REVIEW_LEARNED&&b>=SRS_LEARNED;}
 function srsIsDue(key,p){const b=srsBox(key,p);return b>0&&!srsResting(b)&&srsDue(key,p)<=dayNum();}
 // уровни меняются только в порядке «📅 На сегодня»; «Все подряд» и др. — свободная тренировка
@@ -4021,19 +4023,19 @@ function srsUpdate(s,p,correct){
     s[B]=b; s[V]=today;
   }
   const b1=num(s[p+'Box']);
-  logAnswer(p,correct,sched&&wasDue,b0>0&&b1>b0,b1<b0);
+  logAnswer(p,correct,sched&&wasDue,b0>0&&b1>b0,b1<b0,sched&&wasDue&&b0>=SRS_LEARNED);
 }
 /* ── 📊 Динамика: дневной журнал ответов по режимам (r,w,a,f,i):
    n/ok — все ответы и верные; rn/rok — повторения, которым пришёл срок, и сколько вспомнила;
    up/dn — сколько слов поднялось/опустилось по уровню. Ключ — номер дня (dayNum). */
 function dayLogGet(){try{const L=JSON.parse(lsGet('greek_daylog')||'{}');return L&&typeof L==='object'?L:{};}catch(e){return {};}}
 let answersSincePush=0;
-function logAnswer(p,correct,review,up,down){
+function logAnswer(p,correct,review,up,down,learnedRev){
   const L=dayLogGet(), d=L[dayNum()]||(L[dayNum()]={});
   const inc=f=>{d[p+f]=(d[p+f]||0)+1;};
   inc('n'); if(correct) inc('ok');
   if(review){ inc('rn'); if(correct) inc('rok'); }
-  if(up) inc('up'); if(down) inc('dn');
+  if(up) inc('up'); if(down) inc('dn'); if(learnedRev) inc('ln');
   lsSet('greek_daylog',JSON.stringify(L));
   if(++answersSincePush>=100){ answersSincePush=0; pushProgress(); }
 }
@@ -4420,10 +4422,10 @@ function dynamicsHtml(){
 function srsPanelHtml(){
   const p=srsPrefix(mode), today=dayNum();
   const keys=[...new Set(ALL_DATA.filter(w=>!isSentence(w)).map(w=>w[0]))];
-  let dueNow=0,overdue=0,oldPool=0; const lv=[0,0,0,0,0,0], fc=[0,0,0,0,0,0,0];
+  let dueNow=0,overdue=0,oldPool=0,learnedDue=0; const lv=[0,0,0,0,0,0], fc=[0,0,0,0,0,0,0];
   for(const k of keys){
     const s=wordStats[k]||{}, b=num(s[p+'Box']), d=num(s[p+'Due']);
-    if(b>0){ lv[b]++; if(srsResting(b)){} else if(d<=today){dueNow++; if(d<today) overdue++;} else if(d-today<=7) fc[d-today-1]++; }
+    if(b>0){ lv[b]++; if(b>=SRS_LEARNED){ if(d<=today) learnedDue++; } else if(d<=today){dueNow++; if(d<today) overdue++;} else if(d-today<=7) fc[d-today-1]++; }
     else if(num(s[p+'Old'])===1) oldPool++;
   }
   const bar=(n,max)=>`<span style="display:inline-block;height:8px;border-radius:4px;background:var(--green-border,#8c8);width:${max?Math.round(n/max*100):0}%;min-width:${n?2:0}px"></span>`;
@@ -4439,7 +4441,7 @@ function srsPanelHtml(){
   const tbl=r=>`<table style="width:100%;font-size:12px;border-collapse:collapse">${r}</table>`;
   return `<div style="margin-bottom:1.2rem">
     <p style="font-size:13px;font-weight:500;margin-bottom:.4rem">📈 Повторения <span style="font-weight:400;color:var(--text3)">— режим «${modeLabel(mode)}»</span></p>
-    <p style="font-size:12px;color:var(--text2);margin-bottom:.5rem">Ждут сейчас: <b>${dueNow}</b>${overdue?` (из них просрочено ${overdue})`:''} · вернувшихся в очереди: <b>${oldPool}</b> (до ${SRS_RETURN_PER_DAY} в день)</p>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:.5rem">Ждут сейчас: <b>${dueNow}</b>${overdue?` (из них просрочено ${overdue})`:''}${learnedDue?` · выученных к повторению: <b>${learnedDue}</b> (по ${SRS_LEARNED_PER_DAY} в день)`:''} · вернувшихся в очереди: <b>${oldPool}</b> (до ${SRS_RETURN_PER_DAY} в день)</p>
     <p style="font-size:12px;color:var(--text2);margin-bottom:.5rem">Потолок карточек в день: <select onchange="setSrsCap(this.value)" style="font-size:12px;width:auto;padding:2px 6px">${[100,150,200,0].map(v=>`<option value="${v}"${srsCap()===v?' selected':''}>${v||'без потолка'}</option>`).join('')}</select> <span style="color:var(--text3)">— сначала повторения, новые и вернувшиеся только если осталось место</span></p>
     <p style="font-size:12px;color:var(--text3);margin:.4rem 0 .2rem">Прогноз повторений на неделю</p>${tbl(fRows)}
     <p style="font-size:12px;color:var(--text3);margin:.6rem 0 .2rem">Слова по уровням (✓ = выучено)</p>${tbl(lRows)}
@@ -5018,8 +5020,13 @@ function applyFilter(){
     deck=deck.filter(w=>!isSentence(w));
     if(!deck.length&&sents.length){ deck=sents; shuffle(deck); srsInfo='📝 предложения — для отработки, без счётчика'; }
     else {
-    const due=deck.filter(w=>srsIsDue(w[0],p));
-    shuffle(due); due.sort((a,b)=>srsDue(a[0],p)-srsDue(b[0],p));
+    const dueAll=deck.filter(w=>srsIsDue(w[0],p));
+    shuffle(dueAll); dueAll.sort((a,b)=>srsDue(a[0],p)-srsDue(b[0],p));
+    // выученные — отдельной порцией: не больше SRS_LEARNED_PER_DAY в день (с учётом уже повторённых сегодня)
+    const lnToday=((dayLogGet()[today]||{})[p+'ln'])||0;
+    const dueLearned=dueAll.filter(w=>srsBox(w[0],p)>=SRS_LEARNED);
+    const learnedTake=dueLearned.slice(0,Math.max(0,SRS_LEARNED_PER_DAY-lnToday));
+    const due=[...dueAll.filter(w=>srsBox(w[0],p)<SRS_LEARNED),...learnedTake];
     const introd=Object.values(wordStats).filter(s=>s&&num(s[p+'Intro'])===today);
     const isOld=w=>num((wordStats[w[0]]||{})[p+'Old'])===1;
     const fresh=deck.filter(w=>!srsBox(w[0],p)); shuffle(fresh);
@@ -5032,7 +5039,7 @@ function applyFilter(){
     const newTake=newPool.slice(0,Math.min(newLeft,room-oldTake.length));
     const capped=cap>0&&room<oldLeft+newLeft&&(oldPool.length>oldTake.length||newPool.length>newTake.length);
     deck=[...due,...oldTake,...newTake];
-    srsInfo=`📅 ${due.length} повторить`+(oldTake.length?` · ${oldTake.length} вернувш.`:'')+(srsNewPaused()?' · новые на паузе до 1 января':` · ${newTake.length} новых`)+(capped?` (потолок ${cap})`:'');
+    srsInfo=`📅 ${due.length-learnedTake.length} повторить`+(learnedTake.length?` · ${learnedTake.length} выученных`:'')+(oldTake.length?` · ${oldTake.length} вернувш.`:'')+(srsNewPaused()?' · новые на паузе до 1 января':` · ${newTake.length} новых`)+(capped?` (потолок ${cap})`:'');
     }
   } else if(prio==='all'){
     shuffle(deck);
